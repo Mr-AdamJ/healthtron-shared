@@ -3,6 +3,6 @@
   "extraAppUrls": [],
   "supabaseRef": "yourprojectreference",
   "githubRepo": "nobody/not-set-up",
-  "updatesFrom": "",
+  "updatesFrom": "Mr-AdamJ/healthtron-shared",
   "backupMustContain": ["activity_types", "exercises"]
 }

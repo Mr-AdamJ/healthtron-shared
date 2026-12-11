@@ -38,12 +38,12 @@ git config --global user.name "YOUR NAME"
 git config --global user.email "YOUR-GITHUB-EMAIL"
 ```
 
-Copy the shared version onto your computer. `SHARED-NAME/SHARED-REPO` is the page
+Copy the shared version onto your computer. `Mr-AdamJ/healthtron-shared` is the page
 where you found it on GitHub. Don't use GitHub's "Fork" button: a fork of a public
 repo can't be made private.
 
 ```bash
-git clone https://github.com/SHARED-NAME/SHARED-REPO.git healthtron
+git clone https://github.com/Mr-AdamJ/healthtron-shared.git healthtron
 ```
 
 In the new `healthtron` folder, let go of the shared version's address, then make a
