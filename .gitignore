@@ -1,0 +1,40 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Env — never commit real keys
+.env
+
+# Claude Code settings for this computer only (settings.json is shared)
+.claude/settings.local.json
+
+# Supabase local state
+supabase/.temp/
+
+# Deno lockfile — an artifact of running `deno check` on the edge functions
+# locally. CI installs Deno fresh and re-resolves, so a partially-populated
+# lock committed from an ad-hoc local run causes more confusion than it
+# prevents. Remove this line if Deno ever becomes a declared project tool.
+deno.lock
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.vercel

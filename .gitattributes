@@ -1,0 +1,2 @@
+# Same line endings on every computer. Shell scripts with Windows ones do not run.
+* text=auto eol=lf

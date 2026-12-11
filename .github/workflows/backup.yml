@@ -1,0 +1,124 @@
+name: Nightly database backup
+
+# The Supabase free tier keeps NO backups, so this is the only copy of the app's data outside Supabase.
+# Each night: pg_dump → restore into a scratch Postgres and prove every row
+# came back → encrypt to a key GitHub never sees → keep 30 days of nightlies
+# as artifacts plus one copy per month as a release asset, indefinitely.
+# Outcome → report-deploy → integration_events → Dashboard banner, which also
+# fires if runs silently STOP (GitHub's failure emails are easy to miss).
+# Setup, restore and drill: docs/BACKUPS.md.
+
+on:
+  schedule:
+    - cron: '30 11 * * *' # 11:30 UTC / 04:30 PT — after the Oura (08:00) and Strava (10:13) syncs
+  workflow_dispatch:
+
+permissions:
+  contents: write # the monthly release asset
+
+concurrency:
+  group: nightly-backup
+  cancel-in-progress: false
+
+env:
+  PG_IMAGE: postgres:17 # must be >= the server's major version (Supabase runs 17)
+
+jobs:
+  backup:
+    # A new copy has no backups until scripts/backup/setup.sh has run. Skip
+    # rather than fail every night; `npm run doctor` says backups are off.
+    if: vars.BACKUP_AGE_RECIPIENT != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      scratch:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: scratch # throwaway database, reachable only from this job
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read this copy's addresses
+        run: |
+          jq -er '"REPORT_URL=https://\(.supabaseRef).supabase.co/functions/v1/report-deploy"' \
+            healthtron.config.json >> "$GITHUB_ENV"
+
+      - name: Check configuration
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: |
+          [ -n "$BACKUP_DATABASE_URL" ] || { echo "::error::Secret BACKUP_DATABASE_URL is not set — run scripts/backup/setup.sh"; exit 1; }
+          [[ "$BACKUP_AGE_RECIPIENT" == age1* ]] || { echo "::error::Variable BACKUP_AGE_RECIPIENT is not set — run scripts/backup/setup.sh"; exit 1; }
+
+      - name: Dump
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          OUT: ${{ runner.temp }}/backup
+        run: bash scripts/backup/dump.sh
+
+      - name: Restore into scratch Postgres and verify every row
+        id: restore
+        env:
+          RESTORE_URL: postgresql://postgres:scratch@localhost:55432/postgres
+          OUT: ${{ runner.temp }}/backup
+        run: bash scripts/backup/restore-test.sh
+
+      - name: Encrypt
+        id: encrypt
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+          OUT: ${{ runner.temp }}/backup
+        run: bash scripts/backup/encrypt.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.encrypt.outputs.name }}
+          path: ${{ steps.encrypt.outputs.path }}
+          retention-days: 30
+          compression-level: 0 # already compressed and encrypted
+          if-no-files-found: error
+
+      - name: Keep a monthly copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.encrypt.outputs.path }}
+        run: |
+          tag="backup-$(date -u +%Y-%m)"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag already exists — this month's long-term copy is kept."
+          else
+            gh release create "$tag" "$FILE" --prerelease \
+              --title "Database backup $(date -u +%Y-%m)" \
+              --notes "Encrypted monthly database backup (age). Restore steps: docs/BACKUPS.md."
+          fi
+
+      - name: Report success
+        if: success()
+        env:
+          CRON_SHARED_SECRET: ${{ secrets.CRON_SHARED_SECRET }}
+          BYTES: ${{ steps.encrypt.outputs.bytes }}
+          TABLES: ${{ steps.restore.outputs.tables }}
+          ROWS: ${{ steps.restore.outputs.rows }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg run_url "$RUN_URL" --argjson bytes "$BYTES" --argjson tables "$TABLES" --argjson rows "$ROWS" \
+            '{subject: "backup", status: "ok", run_url: $run_url, bytes: $bytes, tables: $tables, rows: $rows}' \
+          | curl -sf -X POST "$REPORT_URL" \
+              -H "Authorization: Bearer $CRON_SHARED_SECRET" -H "Content-Type: application/json" --data @-
+
+      - name: Report failure
+        if: failure()
+        env:
+          CRON_SHARED_SECRET: ${{ secrets.CRON_SHARED_SECRET }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg run_url "$RUN_URL" \
+            '{subject: "backup", status: "failed", run_url: $run_url, reason: "nightly backup run failed — see run_url"}' \
+          | curl -sf -X POST "$REPORT_URL" \
+              -H "Authorization: Bearer $CRON_SHARED_SECRET" -H "Content-Type: application/json" --data @-

@@ -1,0 +1,8 @@
+{
+  "appUrl": "https://healthtron.invalid",
+  "extraAppUrls": [],
+  "supabaseRef": "yourprojectreference",
+  "githubRepo": "nobody/not-set-up",
+  "updatesFrom": "",
+  "backupMustContain": ["activity_types", "exercises"]
+}

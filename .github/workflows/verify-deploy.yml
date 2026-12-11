@@ -1,0 +1,65 @@
+name: Verify production deploy
+
+# Deploys are done by Vercel's Git integration; this workflow only VERIFIES
+# them. After every push to main it polls the production site's version.json
+# (stamped with the commit SHA by scripts/write-version.mjs) until Vercel
+# serves the pushed commit, then reports the outcome to the report-deploy
+# edge function → integration_events → Dashboard banner.
+#
+# Deliberately dependency-free (curl + jq only): a failing npm install can stop
+# every deploy, and a verifier that needs npm install would be taken down by
+# the same breakage it exists to catch.
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      # Set by scripts/setup/secrets.mjs. Without it there's nothing to report
+      # to, so the report steps are skipped and the check itself still runs.
+      CRON_SHARED_SECRET: ${{ secrets.CRON_SHARED_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read this copy's addresses
+        run: |
+          jq -er '"PROD_URL=\(.appUrl)", "REPORT_URL=https://\(.supabaseRef).supabase.co/functions/v1/report-deploy"' \
+            healthtron.config.json >> "$GITHUB_ENV"
+
+      # The shared version has no app of its own: its address ends in .invalid
+      # until `npm run configure` fills in a real one.
+      - name: Wait for production to serve this commit
+        if: ${{ !endsWith(env.PROD_URL, '.invalid') }}
+        run: |
+          echo "Expecting sha ${{ github.sha }}"
+          for i in $(seq 1 30); do
+            sha=$(curl -sf "$PROD_URL/version.json?cb=$(date +%s)" | jq -r '.sha // empty' 2>/dev/null || true)
+            echo "check $i: prod is serving '${sha:-<none>}'"
+            if [ "$sha" = "${{ github.sha }}" ]; then
+              echo "Production is serving the pushed commit."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "Production never served the pushed commit within 10 minutes."
+          exit 1
+
+      - name: Report success
+        if: success() && env.CRON_SHARED_SECRET != '' && !endsWith(env.PROD_URL, '.invalid')
+        run: |
+          curl -sf -X POST "$REPORT_URL" \
+            -H "Authorization: Bearer $CRON_SHARED_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"status\":\"ok\",\"sha\":\"${{ github.sha }}\",\"run_url\":\"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
+
+      - name: Report failure
+        if: failure() && env.CRON_SHARED_SECRET != '' && env.REPORT_URL != ''
+        run: |
+          curl -sf -X POST "$REPORT_URL" \
+            -H "Authorization: Bearer $CRON_SHARED_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"status\":\"failed\",\"sha\":\"${{ github.sha }}\",\"reason\":\"production not serving pushed commit after 10 minutes\",\"run_url\":\"${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"

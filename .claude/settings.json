@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "attribution": {
+    "commit": ""
+  },
+  "permissions": {
+    "ask": [
+      "Bash(gh pr merge *)",
+      "Bash(git push * main)",
+      "Bash(git push *:main)",
+      "Bash(npm run db:install*)",
+      "Bash(npm run db:update -- --yes*)",
+      "Bash(npm run db:secrets*)",
+      "Bash(bash scripts/deploy-functions.sh*)",
+      "Bash(./scripts/deploy-functions.sh*)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push * --force*)",
+      "Bash(git push -f *)",
+      "Bash(npx *supabase* db reset*)",
+      "Bash(supabase db reset*)",
+      "Edit(/supabase/install/install.sql)",
+      "Edit(/supabase/functions/_shared/site.ts)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor|Edit|Write|NotebookEdit|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.mjs"],
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
